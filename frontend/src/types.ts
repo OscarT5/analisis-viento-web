@@ -1,6 +1,15 @@
-export type Mode = 'graphic' | 'histogram' | 'recurrence' | 'spectrum'
+export type Mode = 'graphic' | 'histogram' | 'recurrence' | 'spectrum' | 'moments'
+export type MomentsSource = 'components' | 'calculated'
 export type Status = 'idle' | 'pending' | 'running' | 'completed' | 'failed'
 export type Tag = { id: number; name: string; color: string }
+export type ExportJob = {
+  id: string
+  status: 'pending' | 'running' | 'completed' | 'failed'
+  filename: string
+  created_at: string
+  error?: string | null
+  download_url?: string | null
+}
 
 export type AnalysisResult = {
   title: string
@@ -16,6 +25,16 @@ export type AnalysisResult = {
     spectrum: Array<{ name: string; x: number[]; y: number[] }>
     decomposition: Array<{ name: string; x: number[]; y: number[] }>
   }
+  moments?: {
+    days: Array<{
+      date: string
+      sample_count: number
+      sum_v: number | null
+      sum_v2: number | null
+      sum_v3: number | null
+      sum_v4: number | null
+    }>
+  }
 }
 
 export type AnalysisParameters = {
@@ -29,6 +48,7 @@ export type AnalysisParameters = {
   average_seconds: number
   recurrence_hours?: number
   tags: string[]
+  moments_source?: MomentsSource
   max_days?: number
 }
 

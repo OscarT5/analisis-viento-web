@@ -4,8 +4,9 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 Component = Literal["u", "v", "w"]
-AnalysisMode = Literal["graphic", "histogram", "recurrence", "spectrum"]
+AnalysisMode = Literal["graphic", "histogram", "recurrence", "spectrum", "moments"]
 FrequencyMode = Literal["frequency", "relative"]
+MomentsSource = Literal["components", "calculated"]
 PositiveInt = Annotated[int, Field(gt=0)]
 
 
@@ -36,6 +37,7 @@ class AnalysisOptions(BaseModel):
     mode: AnalysisMode = "graphic"
     components: list[Component] = Field(min_length=1, max_length=3)
     start_datetime: datetime
+    moments_source: MomentsSource = "components"
     windows: list[PositiveInt] = Field(default_factory=lambda: [1, 30, 60], min_length=1)
     frequency: FrequencyMode = "frequency"
     recurrence_lag: int = Field(default=1, ge=1, le=9999)
@@ -66,7 +68,6 @@ class AnalysisOptions(BaseModel):
             if value and value.casefold() not in {item.casefold() for item in normalized}:
                 normalized.append(value)
         return normalized
-
 
 class ValidationReport(BaseModel):
     valid: bool
@@ -102,6 +103,19 @@ class SpectrumResult(BaseModel):
     decomposition: list[PlotSeries]
 
 
+class MomentDay(BaseModel):
+    date: datetime
+    sample_count: int = Field(ge=0)
+    sum_v: float | None = None
+    sum_v2: float | None = None
+    sum_v3: float | None = None
+    sum_v4: float | None = None
+
+
+class MomentsResult(BaseModel):
+    days: list[MomentDay]
+
+
 class AnalysisResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -115,6 +129,7 @@ class AnalysisResult(BaseModel):
     histogram: HistogramResult | None = None
     recurrence: list[PlotSeries] | None = None
     spectrum: SpectrumResult | None = None
+    moments: MomentsResult | None = None
 
 
 class AnalysisCreateResponse(BaseModel):
@@ -143,6 +158,23 @@ class AnalysisTaskResponse(BaseModel):
     status: Literal["pending", "running", "completed", "failed"]
     progress: int = Field(ge=0, le=100)
     error: str | None = None
+
+
+class AnalysisExportRequest(BaseModel):
+    analysis_ids: list[str] = Field(min_length=1, max_length=100)
+    format: Literal["xlsx", "csv"] = "xlsx"
+    include_timestamps: bool = True
+    include_headers: bool = True
+    include_average_and_daily_sheets: bool = True
+
+
+class ExportJobResponse(BaseModel):
+    id: str
+    status: Literal["pending", "running", "completed", "failed"]
+    filename: str
+    created_at: datetime
+    error: str | None = None
+    download_url: str | None = None
 
 
 class AnalysisListItem(BaseModel):

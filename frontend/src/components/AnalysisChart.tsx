@@ -52,7 +52,40 @@ export function AnalysisChart({ result, chartRef, frequency, visibleHours, recur
       yaxis: { title: 'Índice de turbulencia', gridcolor: '#e5ded2' },
     }
 
-    if (result.mode === 'histogram' && result.histogram) {
+    if (result.mode === 'moments' && result.moments) {
+      const days = result.moments.days
+      const metrics = [
+        { key: 'sum_v', name: 'Σ V' },
+        { key: 'sum_v2', name: 'Σ V²' },
+        { key: 'sum_v3', name: 'Σ V³' },
+        { key: 'sum_v4', name: 'Σ V⁴' },
+      ] as const
+      traces = metrics.map(({ key, name }, index) => ({
+        x: days.map((day) => day.date),
+        y: days.map((day) => day[key]),
+        mode: 'lines+markers',
+        type: 'scatter',
+        name,
+        xaxis: index === 0 ? 'x' : `x${index + 1}`,
+        yaxis: index === 0 ? 'y' : `y${index + 1}`,
+        connectgaps: false,
+      }))
+      const momentAxes = metrics.reduce<Record<string, object>>((axes, metric, index) => {
+        const suffix = index === 0 ? '' : String(index + 1)
+        axes[`xaxis${suffix}`] = { title: index === metrics.length - 1 ? 'Día' : '', type: 'date', showticklabels: index === metrics.length - 1, gridcolor: '#e5ded2' }
+        axes[`yaxis${suffix}`] = { title: metric.name, gridcolor: '#e5ded2' }
+        return axes
+      }, {})
+      layout = {
+        ...layout,
+        grid: { rows: metrics.length, columns: 1, pattern: 'independent', roworder: 'top to bottom' },
+        showlegend: false,
+        ...momentAxes,
+        ...(days.every((day) => day.sample_count === 0)
+          ? { annotations: [{ text: 'Sin datos', x: 0.5, y: 0.5, xref: 'paper', yref: 'paper', showarrow: false, font: { size: 18, color: '#64748b' } }] }
+          : {}),
+      }
+    } else if (result.mode === 'histogram' && result.histogram) {
       traces = result.histogram.series.map((series) => ({
         x: series.x,
         y: series.y,
@@ -200,7 +233,7 @@ export function AnalysisChart({ result, chartRef, frequency, visibleHours, recur
     void Plotly.react(
       element,
       traces,
-      { ...layout, uirevision: `visible-${visibleHours}`, title: `${result.mode === 'graphic' ? 'Índice de turbulencia' : result.mode === 'histogram' ? 'Histograma' : result.mode === 'recurrence' ? 'Diagrama de recurrencia' : 'Transformada de Fourier y espectro de Van der Hoven'} · ${result.title}` },
+      { ...layout, uirevision: `visible-${visibleHours}`, title: `${result.mode === 'graphic' ? 'Índice de turbulencia' : result.mode === 'histogram' ? 'Histograma' : result.mode === 'recurrence' ? 'Diagrama de recurrencia' : result.mode === 'moments' ? 'Momentos de velocidad' : 'Transformada de Fourier y espectro de Van der Hoven'} · ${result.title}` },
       { responsive: true, displaylogo: false },
     )
   }, [chartRef, effectiveWindowStart, frequency, recurrenceStepSeconds, recurrenceWindowSize, result, visibleHours])
@@ -218,7 +251,7 @@ export function AnalysisChart({ result, chartRef, frequency, visibleHours, recur
         <p className="leading-5"><strong>Eje vertical:</strong> valor de la señal reconstruida para cada escala temporal.</p>
       </div>
     </div>}
-    <div ref={chartRef} className="mt-6 h-130 w-full" />
+    <div ref={chartRef} className={`mt-6 ${result.mode === 'moments' ? 'h-180' : 'h-130'} w-full`} />
     {result.mode === 'recurrence' && recurrencePointCount > recurrenceWindowSize && <div className="mt-4 border-t border-stone-200 pt-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <label className="block min-w-52 flex-1 text-xs font-bold uppercase tracking-wider text-slate-600" htmlFor="recurrence-window-slider">

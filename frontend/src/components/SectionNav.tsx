@@ -1,4 +1,4 @@
-type Section = 'new' | 'history' | 'workers'
+type Section = 'new' | 'history' | 'exports' | 'workers'
 
 type SectionNavProps = {
   active: Section
@@ -11,6 +11,7 @@ export function SectionNav({ active, onChange }: SectionNavProps) {
       {([
         ['new', 'Nuevo análisis'],
         ['history', 'Resultados guardados'],
+        ['exports', 'Exportaciones'],
         ['workers', 'Análisis en progreso'],
       ] as const).map(([key, label]) => (
         <button

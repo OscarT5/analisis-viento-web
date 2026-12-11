@@ -9,6 +9,12 @@ Migración web de la aplicación de análisis de turbulencia.
 - PostgreSQL: estado de análisis y resultados.
 - Redis: cola de tareas y resultados de Celery.
 
+## Momentos diarios
+
+El modo **Momentos de velocidad** permite analizar datos sin procesar seleccionando una o más componentes U, V y W, o importar una magnitud V que ya venga calculada en archivos CSV o Excel. Al analizar componentes, se calcula la magnitud y sus potencias; en archivos importados, si existen V², V³ y V⁴ se usan esas columnas y, si faltan, se derivan a partir de V. Las filas sin valores válidos se omiten y, si un día no tiene muestras, sus sumas quedan nulas y la gráfica indica que no hay datos.
+
+Cada resultado guarda la fecha y hora de inicio, el conteo de muestras, las sumas ΣV, ΣV², ΣV³ y ΣV⁴, además de las etiquetas. En Historial se puede filtrar el rango de fechas, seleccionar resultados y exportarlos a Excel o CSV. Todas las exportaciones se generan en segundo plano y aparecen en la pestaña **Exportaciones** al estar listas. El Excel de momentos puede incluir una primera hoja con el promedio diario y una hoja por fecha con cada muestra de 0,1 s: Ux, Uy, Uz disponibles, V y V², V³, V⁴. El archivo fuente de los análisis de momentos se conserva hasta que se elimina el análisis para permitir ese detalle. Los nombres de archivo incluyen el rango de fechas.
+
 ## Ejecutar con Docker
 
 Desde esta carpeta:

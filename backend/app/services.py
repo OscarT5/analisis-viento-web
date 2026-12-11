@@ -1,15 +1,218 @@
+import csv
 import math
-from collections.abc import Callable, Iterable
-from datetime import datetime, timedelta
+import re
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta
+from itertools import chain, islice
 from pathlib import Path
 
 import openpyxl
 import numpy as np
 
-from .schemas import AnalysisOptions, AnalysisResult, DataPoint, HistogramResult, PlotSeries, SpectrumResult, ValidationReport, WindowSeries
+from .schemas import AnalysisOptions, AnalysisResult, Component, DataPoint, HistogramResult, MomentsSource, PlotSeries, SpectrumResult, ValidationReport, WindowSeries
 
 SAMPLES_PER_SECOND = 10
 VALID_WINDOWS = (1, 30, 60, 300, 600)
+
+
+@dataclass(frozen=True)
+class MomentSample:
+    sample_index: int
+    components: dict[str, float | None]
+    speed: float
+    powers: tuple[float, float, float]
+
+
+def iter_moment_samples(
+    path: str | Path,
+    source_kind: MomentsSource = "components",
+    components: Sequence[Component] = ("u", "v"),
+) -> Iterator[MomentSample]:
+    """Yield valid per-sample components, speed, and powers without loading the file into memory."""
+    if source_kind == "components" and not components:
+        raise ValueError("Selecciona al menos una componente para calcular V")
+    file_path = Path(path)
+    if file_path.suffix.lower() == ".csv":
+        source_file = file_path.open("r", encoding="utf-8-sig", newline="")
+        sample = source_file.read(8192)
+        source_file.seek(0)
+        try:
+            dialect = csv.Sniffer().sniff(sample, delimiters=",;\t")
+        except csv.Error:
+            dialect = csv.excel
+        rows = csv.reader(source_file, dialect)
+        workbook = None
+    else:
+        workbook = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+        rows = workbook.active.iter_rows(values_only=True)
+        source_file = None
+
+    def data_columns(row: Sequence[object]) -> dict[str, int] | None:
+        columns: dict[str, int] = {}
+        for index, value in enumerate(row):
+            name = re.sub(r"[^a-z0-9]", "", str(value).strip().lower())
+            if name in {"u", "ux", "windu", "ucomponent", "componentu"}:
+                columns.setdefault("u", index)
+            elif name in {"uy", "windv", "vcomponent", "componentv"} or (
+                name == "v" and source_kind == "components"
+            ):
+                columns.setdefault("v", index)
+            elif name in {"w", "uz", "windw", "wcomponent", "componentw"}:
+                columns.setdefault("w", index)
+            if name in {"timestamp", "datetime", "date", "time", "fecha", "hora"}:
+                columns.setdefault("timestamp", index)
+            if name in {"v", "vi", "speed", "magnitude", "magnitud", "magnitudhorizontal", "horizontalmagnitude", "horizontalvelocity", "velocidad"}:
+                columns.setdefault("speed", index)
+            for power in (2, 3, 4):
+                if name in {
+                    f"v{power}", f"vi{power}", f"sumv{power}", f"sumvi{power}",
+                    f"magnitude{power}", f"magnitud{power}",
+                }:
+                    columns.setdefault(f"speed{power}", index)
+        if source_kind == "calculated":
+            return columns if "speed" in columns else None
+        return columns if any(component in columns for component in ("u", "v", "w")) else None
+
+    def valid_sample_time(value: object) -> bool:
+        if isinstance(value, (datetime, time)):
+            return True
+        text = str(value).strip()
+        if re.fullmatch(r"\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?", text):
+            return True
+        if re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}\s+\d{1,2}:\d{2}(?::\d{2})?(?:[.,]\d+)?", text):
+            return True
+        try:
+            datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return True
+        except ValueError:
+            return False
+
+    try:
+        prefix = list(islice(rows, 32))
+        header_index = next(
+            (index for index, row in enumerate(prefix) if data_columns(row) is not None),
+            None,
+        )
+        columns: dict[str, int]
+        if header_index is None:
+            if source_kind == "calculated":
+                raise ValueError("No se encontró una columna de magnitud V para importar")
+            columns = {"u": 0, "v": 1, "w": 2}
+            data_rows = chain(prefix, rows)
+            header_found = False
+        else:
+            columns = data_columns(prefix[header_index])
+            if columns is None:
+                raise ValueError("No se pudieron identificar las columnas necesarias")
+            missing_components = [component for component in components if component not in columns]
+            if source_kind == "components" and missing_components:
+                missing_labels = ", ".join(component.upper() for component in missing_components)
+                raise ValueError(f"El archivo no contiene las componentes seleccionadas: {missing_labels}")
+            data_rows = chain(prefix[header_index + 1:], rows)
+            header_found = True
+
+        sample_count = 0
+        sample_index = 0
+        nonempty_rows = 0
+        for row in data_rows:
+            if not row or not any(value is not None and str(value).strip() for value in row):
+                continue
+            nonempty_rows += 1
+            timestamp_column = columns.get("timestamp")
+            if timestamp_column is not None and (
+                len(row) <= timestamp_column or not valid_sample_time(row[timestamp_column])
+            ):
+                continue
+            current_sample_index = sample_index
+            sample_index += 1
+            sample_components: dict[str, float | None] = {"u": None, "v": None, "w": None}
+            for component in ("u", "v", "w"):
+                column = columns.get(component)
+                if column is None or len(row) <= column:
+                    continue
+                try:
+                    value = float(row[column])
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(value):
+                    sample_components[component] = value
+            if source_kind == "calculated":
+                speed_column = columns.get("speed")
+                if speed_column is None or len(row) <= speed_column:
+                    continue
+                try:
+                    speed = float(row[speed_column])
+                except (TypeError, ValueError):
+                    continue
+                if not math.isfinite(speed):
+                    continue
+                powers = [speed]
+                for power in (2, 3, 4):
+                    value = None
+                    column = columns.get(f"speed{power}")
+                    if column is not None and len(row) > column:
+                        try:
+                            value = float(row[column])
+                        except (TypeError, ValueError):
+                            pass
+                    if value is None or not math.isfinite(value):
+                        value = speed ** power
+                    powers.append(value)
+                speed_powers = (powers[1], powers[2], powers[3])
+            else:
+                component_columns = [columns.get(component) for component in components]
+                if any(column is None or len(row) <= column for column in component_columns):
+                    continue
+                try:
+                    component_values = [float(row[column]) for column in component_columns if column is not None]
+                except (TypeError, ValueError):
+                    continue
+                if any(not math.isfinite(value) for value in component_values):
+                    continue
+                speed = math.hypot(*component_values)
+                speed_powers = (
+                    speed ** 2,
+                    speed ** 3,
+                    speed ** 4,
+                )
+            sample_count += 1
+            yield MomentSample(current_sample_index, sample_components, speed, speed_powers)
+
+        if not header_found and nonempty_rows and sample_count == 0:
+            selected_labels = ", ".join(component.upper() for component in components)
+            raise ValueError(f"No se encontraron mediciones numéricas para las componentes {selected_labels}")
+    finally:
+        if workbook is not None:
+            workbook.close()
+        if source_file is not None:
+            source_file.close()
+
+
+def calculate_moments(
+    path: str | Path,
+    progress: Callable[[int], None] | None = None,
+    source_kind: MomentsSource = "components",
+    components: Sequence[Component] = ("u", "v"),
+) -> dict[str, int | float | None]:
+    """Calculate daily speed sums by streaming the valid per-sample results."""
+    totals = [0.0, 0.0, 0.0, 0.0]
+    sample_count = 0
+    for sample in iter_moment_samples(path, source_kind, components):
+        for index, value in enumerate((sample.speed, *sample.powers)):
+            totals[index] += value
+        sample_count += 1
+        if progress and sample_count % 10000 == 0:
+            progress(min(99, sample_count // 10000))
+    if progress:
+        progress(100)
+    return {
+        "sample_count": sample_count,
+        "sum_v": totals[0] if sample_count else None,
+        "sum_v2": totals[1] if sample_count else None,
+        "sum_v3": totals[2] if sample_count else None,
+        "sum_v4": totals[3] if sample_count else None,
+    }
 
 
 def validate_excel(path: str | Path) -> ValidationReport:
